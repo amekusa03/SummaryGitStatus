@@ -9,7 +9,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass, asdict
-from typing import Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 @dataclass
@@ -32,6 +32,7 @@ class RepoStatus:
     last_commit_author: str = ""
     github_repo: Optional[str] = None
     open_issues: Optional[int] = None
+    is_archived: Optional[bool] = None
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -234,20 +235,20 @@ def is_gh_available() -> bool:
     return shutil.which("gh") is not None
 
 
-def fetch_github_issue_counts(
+def fetch_github_repo_metadata(
     github_repos: List[str],
     batch_size: int = 20,
     progress_callback=None
-) -> Dict[str, Optional[int]]:
+) -> Dict[str, Dict[str, Any]]:
     """
-    Fetch open issue counts (excluding PRs) for GitHub repositories using 'gh api graphql'.
-    Batches multiple repositories into a single GraphQL request for speed.
-    Returns a mapping of 'owner/repo' -> open issue count (or None if unavailable).
+    Fetch GitHub repository metadata (open issue count excluding PRs, and isArchived status)
+    using 'gh api graphql'. Batches multiple repositories into a single GraphQL request.
+    Returns a mapping of 'owner/repo' -> {'open_issues': Optional[int], 'is_archived': Optional[bool]}.
     """
     unique_repos = list(dict.fromkeys(r for r in github_repos if r and "/" in r))
-    counts: Dict[str, Optional[int]] = {}
+    metadata: Dict[str, Dict[str, Any]] = {}
     if not unique_repos or not is_gh_available():
-        return counts
+        return metadata
 
     total = len(unique_repos)
     completed = 0
@@ -263,7 +264,7 @@ def fetch_github_issue_counts(
             alias_to_repo[alias] = full_name
             query_parts.append(
                 f"{alias}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
-                "{ issues(states: OPEN) { totalCount } }"
+                "{ isArchived issues(states: OPEN) { totalCount } }"
             )
 
         query = "query { " + " ".join(query_parts) + " }"
@@ -284,21 +285,41 @@ def fetch_github_issue_counts(
                 repo_data = data.get(alias)
                 if isinstance(repo_data, dict):
                     issues_data = repo_data.get("issues")
-                    if isinstance(issues_data, dict) and isinstance(issues_data.get("totalCount"), int):
-                        counts[full_name] = issues_data["totalCount"]
-                    else:
-                        counts[full_name] = None
+                    open_issues = (
+                        issues_data["totalCount"]
+                        if isinstance(issues_data, dict) and isinstance(issues_data.get("totalCount"), int)
+                        else None
+                    )
+                    is_archived = (
+                        repo_data["isArchived"]
+                        if isinstance(repo_data.get("isArchived"), bool)
+                        else None
+                    )
+                    metadata[full_name] = {
+                        "open_issues": open_issues,
+                        "is_archived": is_archived,
+                    }
                 else:
-                    counts[full_name] = None
+                    metadata[full_name] = {"open_issues": None, "is_archived": None}
         except Exception:
             for full_name in chunk:
-                counts.setdefault(full_name, None)
+                metadata.setdefault(full_name, {"open_issues": None, "is_archived": None})
 
         completed += len(chunk)
         if progress_callback:
-            progress_callback(completed, total, counts)
+            progress_callback(completed, total, metadata)
 
-    return counts
+    return metadata
+
+
+def fetch_github_issue_counts(
+    github_repos: List[str],
+    batch_size: int = 20,
+    progress_callback=None
+) -> Dict[str, Optional[int]]:
+    """Backwards-compatible helper returning only open issue counts per repo."""
+    meta = fetch_github_repo_metadata(github_repos, batch_size=batch_size)
+    return {k: v.get("open_issues") for k, v in meta.items()}
 
 
 def scan_repositories_multithreaded(

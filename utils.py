@@ -72,7 +72,7 @@ def export_to_csv(repo_list: List[RepoStatus], file_path: str):
     fieldnames = [
         "name", "path", "branch", "upstream", "ahead", "behind",
         "staged", "unstaged", "untracked", "conflicts", "stash_count",
-        "github_repo", "open_issues",
+        "github_repo", "open_issues", "is_archived",
         "is_clean", "last_commit_hash", "last_commit_author", "last_commit_date", "last_commit_msg", "error"
     ]
     with open(file_path, "w", newline="", encoding="utf-8-sig") as f:

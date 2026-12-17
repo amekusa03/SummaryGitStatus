@@ -18,7 +18,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "parent_folder": "親フォルダ:",
         "browse_btn": "参照...",
         "search_depth": "探索階層:",
-        "fetch_issues_chk": "GitHub Issue取得",
+        "fetch_issues_chk": "GitHub情報取得",
         "start_scan_btn": "🔍 スキャン開始",
         "select_folder_dialog": "探索する親フォルダを選択",
         
@@ -39,6 +39,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "filter_behind": "未Pull (Behind)",
         "filter_conflict": "コンフリクト",
         "filter_has_issues": "Issueあり",
+        "filter_archived": "アーカイブ済み",
+        "filter_exclude_archived": "アクティブ (アーカイブ除外)",
         
         # Table Columns
         "col_name": "リポジトリ名",
@@ -57,6 +59,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_clean": "✅ Clean",
         "status_clean_desc": "なし (変更ゼロ)",
         "status_modified": "⚠️ 変更あり",
+        "status_archived": "📦 アーカイブ",
         "tag_conflict": "競合",
         "tag_stage": "Stage",
         "tag_unstage": "Unstage",
@@ -69,9 +72,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_ready": "準備完了。親フォルダを指定して「スキャン開始」を押してください。",
         "status_scanning_dir": "リポジトリ探索中: {dir} ...",
         "status_scanning_progress": "スキャン中 ({completed}/{total}): {name}",
-        "status_fetching_issues": "GitHub Issue数を取得中 ({completed}/{total})...",
+        "status_fetching_issues": "GitHub情報を取得中 ({completed}/{total})...",
         "status_scan_complete": "スキャン完了: 全 {total} 個のリポジトリを検出しました。",
-        "status_scan_complete_issues": "スキャン完了: 全 {total} 個のリポジトリを検出（Open Issue合計: {issues} 件）",
+        "status_scan_complete_issues": "スキャン完了: 全 {total} 個のリポジトリを検出（Open Issue合計: {issues} 件 / アーカイブ: {archived} 件）",
         "status_refreshed_repo": "リポジトリ \"{name}\" のステータスを更新しました。",
         "status_copied": "クリップボードにコピーしました: {text}",
         
@@ -108,7 +111,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "parent_folder": "Parent Folder:",
         "browse_btn": "Browse...",
         "search_depth": "Depth:",
-        "fetch_issues_chk": "Fetch GitHub Issues",
+        "fetch_issues_chk": "Fetch GitHub Info",
         "start_scan_btn": "🔍 Scan Repos",
         "select_folder_dialog": "Select parent folder to scan",
         
@@ -129,6 +132,8 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "filter_behind": "Unpulled (Behind)",
         "filter_conflict": "Conflicts",
         "filter_has_issues": "Has Open Issues",
+        "filter_archived": "Archived",
+        "filter_exclude_archived": "Active (Exclude Archived)",
         
         # Table Columns
         "col_name": "Repository Name",
@@ -147,6 +152,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_clean": "✅ Clean",
         "status_clean_desc": "None (No changes)",
         "status_modified": "⚠️ Modified",
+        "status_archived": "📦 Archived",
         "tag_conflict": "Conflict",
         "tag_stage": "Stage",
         "tag_unstage": "Unstage",
@@ -159,9 +165,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_ready": "Ready. Specify a parent folder and click \"Scan Repos\".",
         "status_scanning_dir": "Scanning repositories in: {dir} ...",
         "status_scanning_progress": "Scanning ({completed}/{total}): {name}",
-        "status_fetching_issues": "Fetching GitHub issues ({completed}/{total})...",
+        "status_fetching_issues": "Fetching GitHub info ({completed}/{total})...",
         "status_scan_complete": "Scan complete: Found {total} repositories.",
-        "status_scan_complete_issues": "Scan complete: Found {total} repositories (Total Open Issues: {issues}).",
+        "status_scan_complete_issues": "Scan complete: Found {total} repositories (Open Issues: {issues} / Archived: {archived}).",
         "status_refreshed_repo": "Status updated for repository \"{name}\".",
         "status_copied": "Copied to clipboard: {text}",
         
@@ -198,6 +204,8 @@ FILTER_KEYS = [
     ("filter_behind", "behind"),
     ("filter_conflict", "conflict"),
     ("filter_has_issues", "has_issues"),
+    ("filter_archived", "archived"),
+    ("filter_exclude_archived", "exclude_archived"),
 ]
 
 COLUMN_KEYS = [

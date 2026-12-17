@@ -14,7 +14,7 @@ from git_scanner import (
     RepoStatus,
     scan_repositories_multithreaded,
     get_repo_status,
-    fetch_github_issue_counts,
+    fetch_github_repo_metadata,
     is_gh_available,
 )
 import utils
@@ -253,6 +253,7 @@ class SummaryGitStatus:
         self.tree.tag_configure("clean", foreground="#a6e3a1")
         self.tree.tag_configure("modified", foreground="#f9e2af")
         self.tree.tag_configure("conflict", foreground="#f38ba8")
+        self.tree.tag_configure("archived", foreground="#9399b2")
         self.tree.tag_configure("error", foreground="#6c7086")
 
         # Bind events
@@ -407,20 +408,30 @@ class SummaryGitStatus:
         self._refresh_tree_display()
 
         def worker():
-            def progress_cb(completed, total, counts):
-                self.scan_queue.put(("ISSUES_PROGRESS", gen, completed, total, dict(counts)))
+            def progress_cb(completed, total, metadata):
+                self.scan_queue.put(("ISSUES_PROGRESS", gen, completed, total, dict(metadata)))
 
-            counts = fetch_github_issue_counts(github_repos, progress_callback=progress_cb)
-            self.scan_queue.put(("ISSUES_DONE", gen, counts))
+            metadata = fetch_github_repo_metadata(github_repos, progress_callback=progress_cb)
+            self.scan_queue.put(("ISSUES_DONE", gen, metadata))
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _update_complete_status_label(self):
-        """Update status bar text with repository total and optional issue count total."""
-        issue_values = [r.open_issues for r in self.repo_list if r.open_issues is not None]
-        if issue_values:
+        """Update status bar text with repository total and optional GitHub summary."""
+        has_github_meta = any(
+            r.open_issues is not None or r.is_archived is not None
+            for r in self.repo_list
+        )
+        if has_github_meta:
+            total_issues = sum(r.open_issues for r in self.repo_list if r.open_issues is not None)
+            archived_cnt = sum(1 for r in self.repo_list if r.is_archived)
             self.status_label.config(
-                text=i18n.t("status_scan_complete_issues", total=len(self.repo_list), issues=sum(issue_values))
+                text=i18n.t(
+                    "status_scan_complete_issues",
+                    total=len(self.repo_list),
+                    issues=total_issues,
+                    archived=archived_cnt,
+                )
             )
         else:
             self.status_label.config(text=i18n.t("status_scan_complete", total=len(self.repo_list)))
@@ -459,29 +470,34 @@ class SummaryGitStatus:
                         self._update_complete_status_label()
 
                 elif msg_type == "ISSUES_PROGRESS":
-                    _, _, completed, total, counts = msg
+                    _, _, completed, total, metadata = msg
                     for r in self.repo_list:
-                        if r.github_repo and r.github_repo in counts:
-                            r.open_issues = counts[r.github_repo]
+                        if r.github_repo and r.github_repo in metadata:
+                            meta = metadata[r.github_repo]
+                            r.open_issues = meta.get("open_issues")
+                            r.is_archived = meta.get("is_archived")
                     self.status_label.config(
                         text=i18n.t("status_fetching_issues", completed=completed, total=total)
                     )
                     self.apply_filter()
 
                 elif msg_type == "ISSUES_DONE":
-                    counts = msg[2]
+                    metadata = msg[2]
                     for r in self.repo_list:
-                        if r.github_repo and r.github_repo in counts:
-                            r.open_issues = counts[r.github_repo]
+                        if r.github_repo and r.github_repo in metadata:
+                            meta = metadata[r.github_repo]
+                            r.open_issues = meta.get("open_issues")
+                            r.is_archived = meta.get("is_archived")
                     self.is_fetching_issues = False
                     self._update_complete_status_label()
                     self.apply_filter()
 
                 elif msg_type == "SINGLE_ISSUES_DONE":
-                    repo_path, issue_count = msg[2], msg[3]
+                    repo_path, meta = msg[2], msg[3]
                     for r in self.repo_list:
                         if r.path == repo_path:
-                            r.open_issues = issue_count
+                            r.open_issues = meta.get("open_issues") if isinstance(meta, dict) else None
+                            r.is_archived = meta.get("is_archived") if isinstance(meta, dict) else None
                             break
                     self.apply_filter()
 
@@ -539,6 +555,10 @@ class SummaryGitStatus:
                 continue
             elif self.current_filter_mode == "has_issues" and (r.open_issues is None or r.open_issues <= 0):
                 continue
+            elif self.current_filter_mode == "archived" and not r.is_archived:
+                continue
+            elif self.current_filter_mode == "exclude_archived" and r.is_archived:
+                continue
 
             self.filtered_repos.append(r)
 
@@ -570,9 +590,13 @@ class SummaryGitStatus:
                 sync_str = "-"
                 tag = "error"
             elif r.is_clean:
-                status_str = i18n.t("status_clean")
+                if r.is_archived:
+                    status_str = i18n.t("status_archived")
+                    tag = "archived"
+                else:
+                    status_str = i18n.t("status_clean")
+                    tag = "clean"
                 changes_str = i18n.t("status_clean_desc")
-                tag = "clean"
             else:
                 status_parts = []
                 if r.conflicts > 0: status_parts.append(f"{i18n.t('tag_conflict')}:{r.conflicts}")
@@ -581,6 +605,8 @@ class SummaryGitStatus:
                 if r.untracked > 0: status_parts.append(f"{i18n.t('tag_untrack')}:{r.untracked}")
                 
                 status_str = i18n.t("status_modified")
+                if r.is_archived:
+                    status_str = f"{status_str} ({i18n.t('status_archived')})"
                 changes_str = " / ".join(status_parts)
                 tag = "conflict" if r.conflicts > 0 else "modified"
 
@@ -624,7 +650,15 @@ class SummaryGitStatus:
             if col == "stash":
                 return r.stash_count
             if col == "status":
-                return 0 if r.error else (1 if r.conflicts > 0 else (2 if not r.is_clean else 3))
+                if r.error:
+                    return 0
+                if r.conflicts > 0:
+                    return 1
+                if not r.is_clean:
+                    return 2
+                if r.is_archived:
+                    return 4
+                return 3
             if col == "changes":
                 return r.conflicts * 10000 + r.staged * 100 + r.unstaged + r.untracked
             if col == "sync":
@@ -698,8 +732,8 @@ class SummaryGitStatus:
             repo_path = new_status.path
 
             def worker():
-                counts = fetch_github_issue_counts([gh_repo])
-                self.scan_queue.put(("SINGLE_ISSUES_DONE", gen, repo_path, counts.get(gh_repo)))
+                metadata = fetch_github_repo_metadata([gh_repo])
+                self.scan_queue.put(("SINGLE_ISSUES_DONE", gen, repo_path, metadata.get(gh_repo)))
 
             threading.Thread(target=worker, daemon=True).start()
 
