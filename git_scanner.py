@@ -3,10 +3,13 @@ Git repository scanner and status parser.
 Provides functions to discover Git repositories in a directory tree and inspect their status.
 """
 
+import json
 import os
+import re
+import shutil
 import subprocess
 from dataclasses import dataclass, asdict
-from typing import List, Optional, Set
+from typing import Dict, List, Optional, Set
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 @dataclass
@@ -27,6 +30,8 @@ class RepoStatus:
     last_commit_msg: str = ""
     last_commit_date: str = ""
     last_commit_author: str = ""
+    github_repo: Optional[str] = None
+    open_issues: Optional[int] = None
     error: Optional[str] = None
 
     def to_dict(self) -> dict:
@@ -188,7 +193,112 @@ def get_repo_status(repo_path: str) -> RepoStatus:
     except Exception:
         pass
 
+    # 4. Detect GitHub repository from origin remote URL (local-only read)
+    try:
+        res = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=repo_path,
+            capture_output=True,
+            text=True,
+            timeout=3,
+            encoding="utf-8",
+            errors="replace"
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            status.github_repo = parse_github_repo(res.stdout.strip())
+    except Exception:
+        pass
+
     return status
+
+
+_GITHUB_URL_PATTERNS = [
+    re.compile(r"^https?://(?:[^@/]+@)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"),
+    re.compile(r"^git@github\.com:([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"),
+    re.compile(r"^ssh://git@github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$"),
+]
+
+
+def parse_github_repo(remote_url: str) -> Optional[str]:
+    """Extract 'owner/repo' from a GitHub remote URL, or return None."""
+    url = remote_url.strip()
+    for pattern in _GITHUB_URL_PATTERNS:
+        m = pattern.match(url)
+        if m:
+            return f"{m.group(1)}/{m.group(2)}"
+    return None
+
+
+def is_gh_available() -> bool:
+    """Return True if GitHub CLI ('gh') is installed in PATH."""
+    return shutil.which("gh") is not None
+
+
+def fetch_github_issue_counts(
+    github_repos: List[str],
+    batch_size: int = 20,
+    progress_callback=None
+) -> Dict[str, Optional[int]]:
+    """
+    Fetch open issue counts (excluding PRs) for GitHub repositories using 'gh api graphql'.
+    Batches multiple repositories into a single GraphQL request for speed.
+    Returns a mapping of 'owner/repo' -> open issue count (or None if unavailable).
+    """
+    unique_repos = list(dict.fromkeys(r for r in github_repos if r and "/" in r))
+    counts: Dict[str, Optional[int]] = {}
+    if not unique_repos or not is_gh_available():
+        return counts
+
+    total = len(unique_repos)
+    completed = 0
+
+    for start in range(0, total, batch_size):
+        chunk = unique_repos[start:start + batch_size]
+        alias_to_repo: Dict[str, str] = {}
+        query_parts = []
+
+        for idx, full_name in enumerate(chunk):
+            owner, name = full_name.split("/", 1)
+            alias = f"r{idx}"
+            alias_to_repo[alias] = full_name
+            query_parts.append(
+                f"{alias}: repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+                "{ issues(states: OPEN) { totalCount } }"
+            )
+
+        query = "query { " + " ".join(query_parts) + " }"
+
+        try:
+            res = subprocess.run(
+                ["gh", "api", "graphql", "-f", f"query={query}"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                encoding="utf-8",
+                errors="replace"
+            )
+            # Note: GraphQL may return partial 'data' alongside 'errors' (e.g. if one repo is inaccessible)
+            payload = json.loads(res.stdout) if res.stdout.strip() else {}
+            data = payload.get("data") or {}
+            for alias, full_name in alias_to_repo.items():
+                repo_data = data.get(alias)
+                if isinstance(repo_data, dict):
+                    issues_data = repo_data.get("issues")
+                    if isinstance(issues_data, dict) and isinstance(issues_data.get("totalCount"), int):
+                        counts[full_name] = issues_data["totalCount"]
+                    else:
+                        counts[full_name] = None
+                else:
+                    counts[full_name] = None
+        except Exception:
+            for full_name in chunk:
+                counts.setdefault(full_name, None)
+
+        completed += len(chunk)
+        if progress_callback:
+            progress_callback(completed, total, counts)
+
+    return counts
 
 
 def scan_repositories_multithreaded(

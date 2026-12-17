@@ -10,7 +10,13 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from typing import List, Optional
 
-from git_scanner import RepoStatus, scan_repositories_multithreaded, get_repo_status
+from git_scanner import (
+    RepoStatus,
+    scan_repositories_multithreaded,
+    get_repo_status,
+    fetch_github_issue_counts,
+    is_gh_available,
+)
 import utils
 import i18n
 
@@ -25,11 +31,13 @@ class SummaryGitStatus:
         self.repo_list: List[RepoStatus] = []
         self.filtered_repos: List[RepoStatus] = []
         self.is_scanning = False
+        self.is_fetching_issues = False
+        self.scan_generation = 0
         self.scan_queue = queue.Queue()
         self.sort_column = "name"
         self.sort_reverse = False
         
-        # Internal filter mode: 'all', 'modified', 'clean', 'ahead', 'behind', 'conflict'
+        # Internal filter mode: 'all', 'modified', 'clean', 'ahead', 'behind', 'conflict', 'has_issues'
         self.current_filter_mode = "all"
 
         # Apply modern styling
@@ -71,6 +79,8 @@ class SummaryGitStatus:
         
         self.style.configure("TLabel", background=BG_COLOR, foreground=TEXT_FG)
         self.style.configure("Panel.TLabel", background=PANEL_BG, foreground=TEXT_FG)
+        self.style.configure("Panel.TCheckbutton", background=PANEL_BG, foreground=TEXT_FG)
+        self.style.map("Panel.TCheckbutton", background=[("active", PANEL_BG)])
         self.style.configure("CardTitle.TLabel", background=CARD_BG, foreground=TEXT_MUTED, font=("DejaVu Sans", 9, "bold"))
         self.style.configure("CardVal.TLabel", background=CARD_BG, foreground=TEXT_FG, font=("DejaVu Sans", 16, "bold"))
         self.style.configure("Header.TLabel", background=BG_COLOR, foreground=ACCENT_BLUE, font=("DejaVu Sans", 14, "bold"))
@@ -164,6 +174,15 @@ class SummaryGitStatus:
         depth_combo = ttk.Combobox(path_frame, textvariable=self.depth_var, values=["1", "2", "3", "4", "5"], width=3, state="readonly")
         depth_combo.pack(side="left", padx=(0, 12))
 
+        self.fetch_issues_var = tk.BooleanVar(value=is_gh_available())
+        self.fetch_issues_chk = ttk.Checkbutton(
+            path_frame,
+            text="",
+            variable=self.fetch_issues_var,
+            style="Panel.TCheckbutton"
+        )
+        self.fetch_issues_chk.pack(side="left", padx=(0, 12))
+
         self.scan_btn = ttk.Button(path_frame, text="", style="Primary.TButton", command=self.start_scan)
         self.scan_btn.pack(side="left")
 
@@ -215,7 +234,8 @@ class SummaryGitStatus:
         )
 
         for col_id, col_key, width in i18n.COLUMN_KEYS:
-            self.tree.column(col_id, width=width, anchor="w")
+            anchor = "center" if col_id in ("stash", "issues") else "w"
+            self.tree.column(col_id, width=width, anchor=anchor)
 
         # Scrollbars
         vsb = ttk.Scrollbar(table_container, orient="vertical", command=self.tree.yview)
@@ -289,6 +309,7 @@ class SummaryGitStatus:
         self.lbl_parent_folder.config(text=i18n.t("parent_folder"))
         self.browse_btn.config(text=i18n.t("browse_btn"))
         self.lbl_search_depth.config(text=i18n.t("search_depth"))
+        self.fetch_issues_chk.config(text=i18n.t("fetch_issues_chk"))
         self.scan_btn.config(text=i18n.t("start_scan_btn"))
         
         # Cards
@@ -320,11 +341,11 @@ class SummaryGitStatus:
         self.export_json_btn.config(text=i18n.t("btn_export_json"))
 
         # Status label update if in initial state or finished state
-        if not self.is_scanning:
+        if not self.is_scanning and not self.is_fetching_issues:
             if not self.repo_list:
                 self.status_label.config(text=i18n.t("status_ready"))
             else:
-                self.status_label.config(text=i18n.t("status_scan_complete", total=len(self.repo_list)))
+                self._update_complete_status_label()
 
         # Refresh table rows to translate statuses
         self._refresh_tree_display()
@@ -349,6 +370,9 @@ class SummaryGitStatus:
             return
 
         self.is_scanning = True
+        self.is_fetching_issues = False
+        self.scan_generation += 1
+        gen = self.scan_generation
         self.scan_btn.config(state="disabled")
         self.repo_list.clear()
         self.tree.delete(*self.tree.get_children())
@@ -360,16 +384,46 @@ class SummaryGitStatus:
 
         def worker():
             def progress_cb(completed, total, repo_status):
-                self.scan_queue.put(("PROGRESS", completed, total, repo_status))
+                self.scan_queue.put(("PROGRESS", gen, completed, total, repo_status))
 
             results = scan_repositories_multithreaded(
                 root_dir=target_dir,
                 max_depth=max_depth,
                 progress_callback=progress_cb
             )
-            self.scan_queue.put(("DONE", results))
+            self.scan_queue.put(("DONE", gen, results))
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _start_issues_fetch(self, gen: int):
+        """Fetch GitHub open issue counts asynchronously in the background."""
+        github_repos = list(dict.fromkeys(r.github_repo for r in self.repo_list if r.github_repo))
+        if not github_repos or not is_gh_available():
+            self._update_complete_status_label()
+            return
+
+        self.is_fetching_issues = True
+        self.status_label.config(text=i18n.t("status_fetching_issues", completed=0, total=len(github_repos)))
+        self._refresh_tree_display()
+
+        def worker():
+            def progress_cb(completed, total, counts):
+                self.scan_queue.put(("ISSUES_PROGRESS", gen, completed, total, dict(counts)))
+
+            counts = fetch_github_issue_counts(github_repos, progress_callback=progress_cb)
+            self.scan_queue.put(("ISSUES_DONE", gen, counts))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_complete_status_label(self):
+        """Update status bar text with repository total and optional issue count total."""
+        issue_values = [r.open_issues for r in self.repo_list if r.open_issues is not None]
+        if issue_values:
+            self.status_label.config(
+                text=i18n.t("status_scan_complete_issues", total=len(self.repo_list), issues=sum(issue_values))
+            )
+        else:
+            self.status_label.config(text=i18n.t("status_scan_complete", total=len(self.repo_list)))
 
     def _poll_queue(self):
         """Poll scan_queue for thread messages."""
@@ -377,9 +431,13 @@ class SummaryGitStatus:
             while True:
                 msg = self.scan_queue.get_nowait()
                 msg_type = msg[0]
+                gen = msg[1]
+
+                if gen != self.scan_generation:
+                    continue
 
                 if msg_type == "PROGRESS":
-                    _, completed, total, repo_status = msg
+                    _, _, completed, total, repo_status = msg
                     self.repo_list.append(repo_status)
                     pct = (completed / total) * 100 if total > 0 else 100
                     self.progress_bar["value"] = pct
@@ -389,12 +447,42 @@ class SummaryGitStatus:
                     self.apply_filter()
 
                 elif msg_type == "DONE":
-                    results = msg[1]
+                    results = msg[2]
                     self.repo_list = results
                     self.is_scanning = False
                     self.scan_btn.config(state="normal")
                     self.progress_bar["value"] = 100
-                    self.status_label.config(text=i18n.t("status_scan_complete", total=len(self.repo_list)))
+                    self.apply_filter()
+                    if self.fetch_issues_var.get():
+                        self._start_issues_fetch(gen)
+                    else:
+                        self._update_complete_status_label()
+
+                elif msg_type == "ISSUES_PROGRESS":
+                    _, _, completed, total, counts = msg
+                    for r in self.repo_list:
+                        if r.github_repo and r.github_repo in counts:
+                            r.open_issues = counts[r.github_repo]
+                    self.status_label.config(
+                        text=i18n.t("status_fetching_issues", completed=completed, total=total)
+                    )
+                    self.apply_filter()
+
+                elif msg_type == "ISSUES_DONE":
+                    counts = msg[2]
+                    for r in self.repo_list:
+                        if r.github_repo and r.github_repo in counts:
+                            r.open_issues = counts[r.github_repo]
+                    self.is_fetching_issues = False
+                    self._update_complete_status_label()
+                    self.apply_filter()
+
+                elif msg_type == "SINGLE_ISSUES_DONE":
+                    repo_path, issue_count = msg[2], msg[3]
+                    for r in self.repo_list:
+                        if r.path == repo_path:
+                            r.open_issues = issue_count
+                            break
                     self.apply_filter()
 
         except queue.Empty:
@@ -449,6 +537,8 @@ class SummaryGitStatus:
                 continue
             elif self.current_filter_mode == "conflict" and r.conflicts == 0:
                 continue
+            elif self.current_filter_mode == "has_issues" and (r.open_issues is None or r.open_issues <= 0):
+                continue
 
             self.filtered_repos.append(r)
 
@@ -499,6 +589,13 @@ class SummaryGitStatus:
             if r.behind > 0: sync_parts.append(i18n.t("sync_behind", n=r.behind))
             sync_str = " / ".join(sync_parts) if sync_parts else i18n.t("sync_synced")
 
+            if r.open_issues is not None:
+                issues_str = str(r.open_issues)
+            elif self.is_fetching_issues and r.github_repo:
+                issues_str = "..."
+            else:
+                issues_str = "-"
+
             item_values = (
                 r.name,
                 r.branch,
@@ -506,6 +603,7 @@ class SummaryGitStatus:
                 changes_str,
                 sync_str,
                 str(r.stash_count) if r.stash_count > 0 else "-",
+                issues_str,
                 r.last_commit_date or "-",
                 r.last_commit_msg or "-",
                 r.path
@@ -521,10 +619,24 @@ class SummaryGitStatus:
             self.sort_reverse = False
 
         def sort_key(r: RepoStatus):
+            if col == "issues":
+                return r.open_issues if r.open_issues is not None else -1
+            if col == "stash":
+                return r.stash_count
+            if col == "status":
+                return 0 if r.error else (1 if r.conflicts > 0 else (2 if not r.is_clean else 3))
+            if col == "changes":
+                return r.conflicts * 10000 + r.staged * 100 + r.unstaged + r.untracked
+            if col == "sync":
+                return r.ahead + r.behind
+            if col == "last_date":
+                return r.last_commit_date or ""
+            if col == "last_msg":
+                return r.last_commit_msg or ""
             val = getattr(r, col, "")
             if val is None:
                 return ""
-            return val
+            return val.lower() if isinstance(val, str) else val
 
         self.filtered_repos.sort(key=sort_key, reverse=self.sort_reverse)
         self._refresh_tree_display()
@@ -537,7 +649,7 @@ class SummaryGitStatus:
         item_vals = self.tree.item(selected[0], "values")
         if not item_vals:
             return None
-        repo_path = item_vals[8]  # Path column
+        repo_path = item_vals[-1]  # Path column
         for r in self.repo_list:
             if r.path == repo_path:
                 return r
@@ -562,6 +674,9 @@ class SummaryGitStatus:
             menu.add_command(label=i18n.t("menu_open_folder", name=repo.name), command=lambda: utils.open_in_file_manager(repo.path))
             menu.add_command(label=i18n.t("menu_open_terminal"), command=lambda: utils.open_in_terminal(repo.path))
             menu.add_command(label=i18n.t("menu_open_vscode"), command=lambda: utils.open_in_vscode(repo.path))
+            if repo.github_repo:
+                issues_url = f"https://github.com/{repo.github_repo}/issues"
+                menu.add_command(label=i18n.t("menu_open_github_issues"), command=lambda u=issues_url: utils.open_url(u))
             menu.add_separator()
             menu.add_command(label=i18n.t("menu_refresh_repo"), command=lambda: self._refresh_single_repo(repo))
             menu.add_command(label=i18n.t("menu_copy_path"), command=lambda: self._copy_to_clipboard(repo.path))
@@ -576,6 +691,17 @@ class SummaryGitStatus:
                 break
         self.apply_filter()
         self.status_label.config(text=i18n.t("status_refreshed_repo", name=repo.name))
+
+        if self.fetch_issues_var.get() and new_status.github_repo and is_gh_available():
+            gen = self.scan_generation
+            gh_repo = new_status.github_repo
+            repo_path = new_status.path
+
+            def worker():
+                counts = fetch_github_issue_counts([gh_repo])
+                self.scan_queue.put(("SINGLE_ISSUES_DONE", gen, repo_path, counts.get(gh_repo)))
+
+            threading.Thread(target=worker, daemon=True).start()
 
     def _copy_to_clipboard(self, text: str):
         """Copy text to system clipboard."""

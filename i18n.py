@@ -18,6 +18,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "parent_folder": "親フォルダ:",
         "browse_btn": "参照...",
         "search_depth": "探索階層:",
+        "fetch_issues_chk": "GitHub Issue取得",
         "start_scan_btn": "🔍 スキャン開始",
         "select_folder_dialog": "探索する親フォルダを選択",
         
@@ -37,6 +38,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "filter_ahead": "未Push (Ahead)",
         "filter_behind": "未Pull (Behind)",
         "filter_conflict": "コンフリクト",
+        "filter_has_issues": "Issueあり",
         
         # Table Columns
         "col_name": "リポジトリ名",
@@ -45,6 +47,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "col_changes": "変更内容 (Stage/Unstage/Untrack)",
         "col_sync": "Push/Pull (Ahead/Behind)",
         "col_stash": "Stash",
+        "col_issues": "Issues",
         "col_last_date": "最終コミット日時",
         "col_last_msg": "最新コミットメッセージ",
         "col_path": "パス",
@@ -66,7 +69,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_ready": "準備完了。親フォルダを指定して「スキャン開始」を押してください。",
         "status_scanning_dir": "リポジトリ探索中: {dir} ...",
         "status_scanning_progress": "スキャン中 ({completed}/{total}): {name}",
+        "status_fetching_issues": "GitHub Issue数を取得中 ({completed}/{total})...",
         "status_scan_complete": "スキャン完了: 全 {total} 個のリポジトリを検出しました。",
+        "status_scan_complete_issues": "スキャン完了: 全 {total} 個のリポジトリを検出（Open Issue合計: {issues} 件）",
         "status_refreshed_repo": "リポジトリ \"{name}\" のステータスを更新しました。",
         "status_copied": "クリップボードにコピーしました: {text}",
         
@@ -78,6 +83,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "menu_open_folder": "📁 フォルダを開く ({name})",
         "menu_open_terminal": "💻 ターミナルで開く",
         "menu_open_vscode": "📝 VS Codeで開く",
+        "menu_open_github_issues": "🌐 GitHub Issues を開く",
         "menu_refresh_repo": "🔄 このリポジトリのみ状態再更新",
         "menu_copy_path": "📋 パスをコピー",
         
@@ -102,6 +108,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "parent_folder": "Parent Folder:",
         "browse_btn": "Browse...",
         "search_depth": "Depth:",
+        "fetch_issues_chk": "Fetch GitHub Issues",
         "start_scan_btn": "🔍 Scan Repos",
         "select_folder_dialog": "Select parent folder to scan",
         
@@ -121,6 +128,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "filter_ahead": "Unpushed (Ahead)",
         "filter_behind": "Unpulled (Behind)",
         "filter_conflict": "Conflicts",
+        "filter_has_issues": "Has Open Issues",
         
         # Table Columns
         "col_name": "Repository Name",
@@ -129,6 +137,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "col_changes": "Changes (Stage/Unstage/Untrack)",
         "col_sync": "Push/Pull (Ahead/Behind)",
         "col_stash": "Stash",
+        "col_issues": "Issues",
         "col_last_date": "Last Commit Date",
         "col_last_msg": "Last Commit Message",
         "col_path": "Path",
@@ -150,7 +159,9 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "status_ready": "Ready. Specify a parent folder and click \"Scan Repos\".",
         "status_scanning_dir": "Scanning repositories in: {dir} ...",
         "status_scanning_progress": "Scanning ({completed}/{total}): {name}",
+        "status_fetching_issues": "Fetching GitHub issues ({completed}/{total})...",
         "status_scan_complete": "Scan complete: Found {total} repositories.",
+        "status_scan_complete_issues": "Scan complete: Found {total} repositories (Total Open Issues: {issues}).",
         "status_refreshed_repo": "Status updated for repository \"{name}\".",
         "status_copied": "Copied to clipboard: {text}",
         
@@ -162,6 +173,7 @@ TRANSLATIONS: Dict[str, Dict[str, str]] = {
         "menu_open_folder": "📁 Open Folder ({name})",
         "menu_open_terminal": "💻 Open in Terminal",
         "menu_open_vscode": "📝 Open in VS Code",
+        "menu_open_github_issues": "🌐 Open GitHub Issues",
         "menu_refresh_repo": "🔄 Refresh Single Repo Status",
         "menu_copy_path": "📋 Copy Path",
         
@@ -184,7 +196,8 @@ FILTER_KEYS = [
     ("filter_clean", "clean"),
     ("filter_ahead", "ahead"),
     ("filter_behind", "behind"),
-    ("filter_conflict", "conflict")
+    ("filter_conflict", "conflict"),
+    ("filter_has_issues", "has_issues"),
 ]
 
 COLUMN_KEYS = [
@@ -194,6 +207,7 @@ COLUMN_KEYS = [
     ("changes", "col_changes", 190),
     ("sync", "col_sync", 140),
     ("stash", "col_stash", 60),
+    ("issues", "col_issues", 70),
     ("last_date", "col_last_date", 120),
     ("last_msg", "col_last_msg", 200),
     ("path", "col_path", 250),

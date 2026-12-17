@@ -9,6 +9,7 @@ import csv
 import json
 import subprocess
 import shutil
+import webbrowser
 from typing import List
 from git_scanner import RepoStatus
 
@@ -60,11 +61,18 @@ def open_in_vscode(path: str):
         open_in_file_manager(path)
 
 
+def open_url(url: str):
+    """Open given URL in the default web browser."""
+    if url:
+        webbrowser.open(url)
+
+
 def export_to_csv(repo_list: List[RepoStatus], file_path: str):
     """Export repo status list to CSV file."""
     fieldnames = [
         "name", "path", "branch", "upstream", "ahead", "behind",
         "staged", "unstaged", "untracked", "conflicts", "stash_count",
+        "github_repo", "open_issues",
         "is_clean", "last_commit_hash", "last_commit_author", "last_commit_date", "last_commit_msg", "error"
     ]
     with open(file_path, "w", newline="", encoding="utf-8-sig") as f:
